@@ -32,16 +32,22 @@ fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
     });
 }
 
-fn language(ui: &mut egui::Ui, action: &mut Option<Action>) {
-    let mut french = lang::french();
+fn language(ui: &mut egui::Ui, current: Option<&str>, action: &mut Option<Action>) {
+    let system = t("Langue du système", "System language");
+    let mut choice = current;
     egui::ComboBox::from_id_salt("lang")
-        .selected_text(if french { "Français" } else { "English" })
+        .selected_text(match choice {
+            Some("fr") => "Français",
+            Some(_) => "English",
+            None => system,
+        })
         .show_ui(ui, |ui| {
-            ui.selectable_value(&mut french, true, "Français");
-            ui.selectable_value(&mut french, false, "English");
+            ui.selectable_value(&mut choice, None, system);
+            ui.selectable_value(&mut choice, Some("fr"), "Français");
+            ui.selectable_value(&mut choice, Some("en"), "English");
         });
-    if french != lang::french() {
-        *action = Some(Action::Lang(french));
+    if choice != current {
+        *action = Some(Action::Lang(choice.map(String::from)));
     }
 }
 
@@ -111,7 +117,7 @@ enum Action {
     Uninstall(String),
     Restart(PathBuf),
     Startup(bool),
-    Lang(bool),
+    Lang(Option<String>),
 }
 
 fn forget(s: &mut Shared) {
@@ -470,11 +476,14 @@ impl App {
                 s.state.save();
                 os::autostart(on);
             }
-            Action::Lang(french) => {
-                lang::set(french);
+            Action::Lang(choice) => {
+                lang::set(match &choice {
+                    Some(l) => l == "fr",
+                    None => lang::system_french(),
+                });
                 let mut s = self.shared.lock().unwrap();
                 s.error = None;
-                s.state.lang = Some(if french { "fr" } else { "en" }.into());
+                s.state.lang = choice;
                 s.state.save();
             }
         }
@@ -502,7 +511,7 @@ impl egui_software_backend::App for App {
                 Screen::Code => {
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            language(ui, &mut action);
+                            language(ui, s.state.lang.as_deref(), &mut action);
                         });
                     });
                     ui.vertical_centered(|ui| {
@@ -563,7 +572,7 @@ impl egui_software_backend::App for App {
                             {
                                 action = exe.map(Action::Restart);
                             }
-                            language(ui, &mut action);
+                            language(ui, s.state.lang.as_deref(), &mut action);
                         });
                     });
                     let mut startup = s.state.startup.unwrap_or(true);
