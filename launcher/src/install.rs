@@ -15,6 +15,7 @@ use sha2::digest::common::hazmat::{SerializableState, SerializedState};
 use sha2::{Digest, Sha256};
 
 use crate::api::{self, Launch, Version};
+use crate::lang::t;
 use crate::os;
 
 type Aes128Ctr64LE = ctr::Ctr64LE<aes::Aes128>;
@@ -149,7 +150,10 @@ enum Stop {
 }
 
 fn io(e: std::io::Error) -> String {
-    format!("Erreur d'écriture sur le disque ({e})")
+    format!(
+        "{} ({e})",
+        t("Erreur d'écriture sur le disque", "Disk write error")
+    )
 }
 
 fn disk(e: std::io::Error) -> Stop {
@@ -309,7 +313,9 @@ pub fn install(
     }
 
     let depots: Vec<Depot> = api::get("/api/v1/client/depots")?;
-    let depot = depots.first().ok_or("Aucun dépôt sur le serveur")?;
+    let depot = depots
+        .first()
+        .ok_or(t("Aucun dépôt sur le serveur", "No depot on the server"))?;
     let depot = format!("{}/", depot.endpoint.trim_end_matches('/'));
 
     let target = Target {
@@ -381,7 +387,11 @@ pub fn install(
                                 resets += 1;
                                 if resets == 3 {
                                     failure.lock().unwrap().get_or_insert(
-                                        "Fichier corrompu pendant le téléchargement".into(),
+                                        t(
+                                            "Fichier corrompu pendant le téléchargement",
+                                            "File corrupted during download",
+                                        )
+                                        .into(),
                                     );
                                 }
                             }
@@ -553,13 +563,10 @@ pub fn uninstall(game_id: &str, installed: &Installed) {
     let _ = fs::remove_dir_all(os::data_dir().join("pfx").join(game_id));
 }
 
-pub fn play(game_id: &str, installed: &Installed) -> Result<(), String> {
-    let parts =
-        shell_words::split(&installed.command).map_err(|_| "Commande de lancement invalide")?;
-    let index = parts
-        .iter()
-        .position(|p| !p.contains('='))
-        .ok_or("Commande de lancement invalide")?;
+pub fn play(game_id: &str, installed: &Installed, lang: Option<&str>) -> Result<(), String> {
+    let invalid = t("Commande de lancement invalide", "Invalid launch command");
+    let parts = shell_words::split(&installed.command).map_err(|_| invalid)?;
+    let index = parts.iter().position(|p| !p.contains('=')).ok_or(invalid)?;
     let env = &parts[..index];
     let mut program = parts[index].clone();
     let mut args = parts[index + 1..].to_vec();
@@ -595,6 +602,17 @@ pub fn play(game_id: &str, installed: &Installed) -> Result<(), String> {
 
     let mut command = Command::new(&program);
     command.args(&args).current_dir(&installed.dir);
+    if let Some(lang) = lang {
+        let locale = if lang == "fr" {
+            "fr_FR.UTF-8"
+        } else {
+            "en_US.UTF-8"
+        };
+        command
+            .env("LANGUAGE", lang)
+            .env("LANG", locale)
+            .env("LC_ALL", locale);
+    }
     for pair in env {
         if let Some((key, value)) = pair.split_once('=') {
             command.env(key, value);
@@ -621,10 +639,16 @@ pub fn play(game_id: &str, installed: &Installed) -> Result<(), String> {
     }
     let mut child = command.spawn().map_err(|e| {
         if program == "umu-run" {
-            "umu-run est introuvable : installe umu-launcher pour jouer aux jeux Windows"
-                .to_string()
+            t(
+                "umu-run est introuvable : installe umu-launcher pour jouer aux jeux Windows",
+                "umu-run not found: install umu-launcher to play Windows games",
+            )
+            .to_string()
         } else {
-            format!("Impossible de lancer le jeu ({e})")
+            format!(
+                "{} ({e})",
+                t("Impossible de lancer le jeu", "Could not start the game")
+            )
         }
     })?;
     thread::spawn(move || child.wait());

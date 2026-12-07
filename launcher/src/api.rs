@@ -5,11 +5,21 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
+use crate::lang::t;
 use crate::os;
 
 pub const SERVER: &str = "https://tlauncher.srvnt.ca";
-pub const INVALID: &str = "Code d'accès invalide";
-pub const BLOCKED: &str = "Accès bloqué : trop d'essais avec un mauvais code";
+
+pub fn invalid() -> &'static str {
+    t("Code d'accès invalide", "Invalid access code")
+}
+
+pub fn blocked() -> &'static str {
+    t(
+        "Accès bloqué : trop d'essais avec un mauvais code",
+        "Access blocked: too many attempts with a wrong code",
+    )
+}
 
 pub static CODE: Mutex<String> = Mutex::new(String::new());
 
@@ -34,10 +44,12 @@ pub const PLATFORM: &str = "Linux";
 
 pub fn error(e: ureq::Error) -> String {
     match e {
-        ureq::Error::StatusCode(401) => INVALID.into(),
-        ureq::Error::StatusCode(403) => BLOCKED.into(),
-        ureq::Error::StatusCode(c) => format!("Erreur du serveur ({c})"),
-        e => format!("Connexion impossible ({e})"),
+        ureq::Error::StatusCode(401) => invalid().into(),
+        ureq::Error::StatusCode(403) => blocked().into(),
+        ureq::Error::StatusCode(c) => {
+            format!("{} ({c})", t("Erreur du serveur", "Server error"))
+        }
+        e => format!("{} ({e})", t("Connexion impossible", "Could not connect")),
     }
 }
 
@@ -135,5 +147,11 @@ pub fn launch(game_id: &str, version_id: &str, platform: &str) -> Result<Launch,
         .launches
         .into_iter()
         .find(|l| l.platform == platform)
-        .ok_or_else(|| "Aucune commande de lancement pour ce jeu".into())
+        .ok_or_else(|| {
+            t(
+                "Aucune commande de lancement pour ce jeu",
+                "No launch command for this game",
+            )
+            .into()
+        })
 }

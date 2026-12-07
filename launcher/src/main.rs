@@ -3,6 +3,7 @@
 mod api;
 mod app;
 mod install;
+mod lang;
 mod os;
 mod update;
 

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{self, Game, Version};
 use crate::install::{self, Installed, Progress};
+use crate::lang::{self, t};
 use crate::{os, update};
 
 const BLUE: Color32 = Color32::from_rgb(37, 99, 235);
@@ -31,6 +32,19 @@ fn status(ui: &mut egui::Ui, color: Color32, text: &str) {
     });
 }
 
+fn language(ui: &mut egui::Ui, action: &mut Option<Action>) {
+    let mut french = lang::french();
+    egui::ComboBox::from_id_salt("lang")
+        .selected_text(if french { "Français" } else { "English" })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut french, true, "Français");
+            ui.selectable_value(&mut french, false, "English");
+        });
+    if french != lang::french() {
+        *action = Some(Action::Lang(french));
+    }
+}
+
 enum Launcher {
     Unknown,
     UpToDate,
@@ -49,6 +63,7 @@ struct State {
     installed: HashMap<String, Installed>,
     code: Option<String>,
     startup: Option<bool>,
+    lang: Option<String>,
 }
 
 impl State {
@@ -96,6 +111,7 @@ enum Action {
     Uninstall(String),
     Restart(PathBuf),
     Startup(bool),
+    Lang(bool),
 }
 
 fn forget(s: &mut Shared) {
@@ -118,8 +134,8 @@ fn load(shared: &Mutex<Shared>, ctx: &egui::Context) {
                     s.state.save();
                 }
             }
-            Err(e) if e == api::INVALID || e == api::BLOCKED => {
-                if e == api::INVALID {
+            Err(e) if e == api::invalid() || e == api::blocked() => {
+                if e == api::invalid() {
                     forget(&mut s);
                 }
                 s.screen = Screen::Code;
@@ -234,6 +250,10 @@ impl App {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        lang::set(match &state.lang {
+            Some(l) => l == "fr",
+            None => lang::system_french(),
+        });
         *api::CODE.lock().unwrap() = state.code.clone().unwrap_or_default();
         let app = App {
             shared: Arc::new(Mutex::new(Shared {
@@ -342,8 +362,10 @@ impl App {
                 self.spawn(move |shared| {
                     let (dir, previous) = shared.lock().unwrap().state.target(&game);
                     let result = (|| -> Result<(Installed, Version), String> {
-                        let version = api::latest(&game.id)?
-                            .ok_or("Aucune version disponible pour ce jeu")?;
+                        let version = api::latest(&game.id)?.ok_or(t(
+                            "Aucune version disponible pour ce jeu",
+                            "No version available for this game",
+                        ))?;
                         let launch = install::install(
                             &game.id,
                             &version,
@@ -375,7 +397,7 @@ impl App {
                             s.state.save();
                         }
                         Err(e) => {
-                            if e == api::INVALID {
+                            if e == api::invalid() {
                                 forget(&mut s);
                             }
                             s.error = Some(e);
@@ -396,10 +418,10 @@ impl App {
                 }
             }
             Action::Play(id) => {
-                let installed = {
+                let (installed, game_lang) = {
                     let mut s = self.shared.lock().unwrap();
                     s.error = None;
-                    s.state.installed.get(&id).cloned()
+                    (s.state.installed.get(&id).cloned(), s.state.lang.clone())
                 };
                 let Some(mut installed) = installed else {
                     return;
@@ -414,7 +436,7 @@ impl App {
                                 s.state.save();
                             }
                         }
-                        Err(e) if e == api::INVALID => {
+                        Err(e) if e == api::invalid() => {
                             let mut s = shared.lock().unwrap();
                             forget(&mut s);
                             s.error = Some(e);
@@ -422,7 +444,7 @@ impl App {
                         }
                         Err(_) => {}
                     }
-                    if let Err(e) = install::play(&id, &installed) {
+                    if let Err(e) = install::play(&id, &installed, game_lang.as_deref()) {
                         shared.lock().unwrap().error = Some(e);
                     }
                 });
@@ -448,6 +470,13 @@ impl App {
                 s.state.save();
                 os::autostart(on);
             }
+            Action::Lang(french) => {
+                lang::set(french);
+                let mut s = self.shared.lock().unwrap();
+                s.error = None;
+                s.state.lang = Some(if french { "fr" } else { "en" }.into());
+                s.state.save();
+            }
         }
     }
 }
@@ -471,11 +500,16 @@ impl egui_software_backend::App for App {
             }
             match s.screen {
                 Screen::Code => {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            language(ui, &mut action);
+                        });
+                    });
                     ui.vertical_centered(|ui| {
-                        ui.add_space(32.0);
+                        ui.add_space(8.0);
                         ui.heading(RichText::new("Tlauncher").strong());
                         ui.add_space(16.0);
-                        ui.label("Code d'accès");
+                        ui.label(t("Code d'accès", "Access code"));
                         let field =
                             ui.add(egui::TextEdit::singleline(&mut self.code).desired_width(220.0));
                         let ready = !self.code.trim().is_empty()
@@ -485,7 +519,10 @@ impl egui_software_backend::App for App {
                         let enter =
                             field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.add_space(8.0);
-                        if (ui.add_enabled(ready, button("Valider", BLUE)).clicked() || enter)
+                        if (ui
+                            .add_enabled(ready, button(t("Valider", "Submit"), BLUE))
+                            .clicked()
+                            || enter)
                             && ready
                         {
                             action = Some(Action::Code);
@@ -499,13 +536,15 @@ impl egui_software_backend::App for App {
                     ui.horizontal(|ui| {
                         ui.heading(RichText::new("Tlauncher").strong());
                         match &s.launcher {
-                            Launcher::Ready(_) => status(ui, AMBER, "Mise à jour disponible"),
-                            Launcher::UpToDate => status(ui, GREEN, "À jour"),
+                            Launcher::Ready(_) => {
+                                status(ui, AMBER, t("Mise à jour disponible", "Update available"))
+                            }
+                            Launcher::UpToDate => status(ui, GREEN, t("À jour", "Up to date")),
                             Launcher::Unknown => {}
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui
-                                .button("Dossier des jeux")
+                                .button(t("Dossier des jeux", "Games folder"))
                                 .on_hover_text(s.state.root().display().to_string())
                                 .clicked()
                             {
@@ -518,24 +557,31 @@ impl egui_software_backend::App for App {
                             if ui
                                 .add_enabled(
                                     exe.is_some() && s.jobs.is_empty(),
-                                    button("Mettre à jour", BLUE),
+                                    button(t("Mettre à jour", "Update"), BLUE),
                                 )
                                 .clicked()
                             {
                                 action = exe.map(Action::Restart);
                             }
+                            language(ui, &mut action);
                         });
                     });
                     let mut startup = s.state.startup.unwrap_or(true);
                     if ui
-                        .checkbox(&mut startup, "Lancer au démarrage de l'ordinateur")
+                        .checkbox(
+                            &mut startup,
+                            t(
+                                "Lancer au démarrage de l'ordinateur",
+                                "Launch when the computer starts",
+                            ),
+                        )
                         .changed()
                     {
                         action = Some(Action::Startup(startup));
                     }
                     ui.separator();
                     if s.games.is_empty() {
-                        ui.label("Aucun jeu pour le moment.");
+                        ui.label(t("Aucun jeu pour le moment.", "No games yet."));
                     }
                     let top = ui.cursor().top();
                     let list = egui::ScrollArea::vertical().show(ui, |ui| {
@@ -563,19 +609,26 @@ impl egui_software_backend::App for App {
                                     ui.add_space(14.0);
                                     ui.label(RichText::new(&game.m_name).size(16.0).strong());
                                     if update {
-                                        status(ui, AMBER, "Mise à jour disponible");
+                                        status(
+                                            ui,
+                                            AMBER,
+                                            t("Mise à jour disponible", "Update available"),
+                                        );
                                     } else if installed.is_some() && s.latest.contains_key(&game.id)
                                     {
-                                        status(ui, GREEN, "À jour");
+                                        status(ui, GREEN, t("À jour", "Up to date"));
                                     } else if installed.is_some() {
-                                        ui.label("Installé");
+                                        ui.label(t("Installé", "Installed"));
                                     }
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if let Some(progress) = s.jobs.get(&game.id) {
                                         let paused = progress.paused.load(Ordering::Relaxed);
                                         if paused {
-                                            if ui.add(button("Reprendre", BLUE)).clicked() {
+                                            if ui
+                                                .add(button(t("Reprendre", "Resume"), BLUE))
+                                                .clicked()
+                                            {
                                                 action = Some(Action::Resume(game.clone()));
                                             }
                                         } else if ui.button("Pause").clicked() {
@@ -588,14 +641,22 @@ impl egui_software_backend::App for App {
                                         } else {
                                             done / total * 100.0
                                         };
+                                        let french = lang::french();
                                         let text = if total == 0.0 {
-                                            "Préparation…".to_string()
-                                        } else if paused {
+                                            t("Préparation…", "Preparing…").to_string()
+                                        } else if paused && french {
                                             format!("En pause · {percent:.0} %")
-                                        } else if progress.offline.load(Ordering::Relaxed) {
+                                        } else if paused {
+                                            format!("Paused · {percent:.0}%")
+                                        } else if progress.offline.load(Ordering::Relaxed) && french
+                                        {
                                             format!("Connexion perdue · {percent:.0} %")
-                                        } else {
+                                        } else if progress.offline.load(Ordering::Relaxed) {
+                                            format!("Connection lost · {percent:.0}%")
+                                        } else if french {
                                             format!("{percent:.0} % · {:.1} Mo/s", progress.speed())
+                                        } else {
+                                            format!("{percent:.0}% · {:.1} MB/s", progress.speed())
                                         };
                                         let fraction =
                                             if total == 0.0 { 0.0 } else { done / total };
@@ -606,29 +667,30 @@ impl egui_software_backend::App for App {
                                         );
                                     } else if installed.is_none() {
                                         let label = if s.resumable.contains(&game.id) {
-                                            "Reprendre"
+                                            t("Reprendre", "Resume")
                                         } else {
-                                            "Installer"
+                                            t("Installer", "Install")
                                         };
                                         if ui.add(button(label, BLUE)).clicked() {
                                             action = Some(Action::Install(game.clone()));
                                         }
                                     } else if self.confirm.as_ref() == Some(&game.id) {
-                                        if ui.button("Annuler").clicked() {
+                                        if ui.button(t("Annuler", "Cancel")).clicked() {
                                             self.confirm = None;
                                         }
-                                        if ui.add(button("Confirmer", RED)).clicked() {
+                                        if ui.add(button(t("Confirmer", "Confirm"), RED)).clicked()
+                                        {
                                             action = Some(Action::Uninstall(game.id.clone()));
                                         }
                                     } else {
-                                        if ui.button("Désinstaller").clicked() {
+                                        if ui.button(t("Désinstaller", "Uninstall")).clicked() {
                                             self.confirm = Some(game.id.clone());
                                         }
                                         let resume = s.resumable.contains(&game.id);
                                         let label = if resume {
-                                            "Reprendre"
+                                            t("Reprendre", "Resume")
                                         } else {
-                                            "Mettre à jour"
+                                            t("Mettre à jour", "Update")
                                         };
                                         if ui
                                             .add_enabled(update || resume, button(label, BLUE))
@@ -636,7 +698,7 @@ impl egui_software_backend::App for App {
                                         {
                                             action = Some(Action::Install(game.clone()));
                                         }
-                                        if ui.add(button("Jouer", BLUE)).clicked() {
+                                        if ui.add(button(t("Jouer", "Play"), BLUE)).clicked() {
                                             action = Some(Action::Play(game.id.clone()));
                                         }
                                     }

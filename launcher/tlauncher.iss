@@ -13,9 +13,11 @@ SetupIconFile=assets\icon.ico
 UninstallDisplayName=Tlauncher
 UninstallDisplayIcon={app}\tlauncher.exe
 WizardStyle=modern
+ShowLanguageDialog=auto
 
 [Languages]
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "tlauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
