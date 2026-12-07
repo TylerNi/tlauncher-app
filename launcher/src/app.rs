@@ -245,7 +245,9 @@ impl App {
         let mut fonts = egui::FontDefinitions::empty();
         fonts.font_data.insert(
             "Ubuntu-Light".into(),
-            Arc::new(egui::FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)),
+            Arc::new(egui::FontData::from_static(
+                epaint_default_fonts::UBUNTU_LIGHT,
+            )),
         );
         for family in fonts.families.values_mut() {
             family.push("Ubuntu-Light".into());
@@ -662,16 +664,38 @@ impl egui_software_backend::App for App {
                                             format!("Connexion perdue · {percent:.0} %")
                                         } else if progress.offline.load(Ordering::Relaxed) {
                                             format!("Connection lost · {percent:.0}%")
-                                        } else if french {
-                                            format!("{percent:.0} % · {:.1} Mo/s", progress.speed())
                                         } else {
-                                            format!("{percent:.0}% · {:.1} MB/s", progress.speed())
+                                            let eta = match progress.eta() {
+                                                Some(s) if s >= 3600 => {
+                                                    format!(
+                                                        " · {} h {:02} min",
+                                                        s / 3600,
+                                                        s % 3600 / 60
+                                                    )
+                                                }
+                                                Some(s) if s >= 60 => {
+                                                    format!(" · {} min {:02} s", s / 60, s % 60)
+                                                }
+                                                Some(s) => format!(" · {s} s"),
+                                                None => String::new(),
+                                            };
+                                            if french {
+                                                format!(
+                                                    "{percent:.0} % · {:.1} Mo/s{eta}",
+                                                    progress.speed()
+                                                )
+                                            } else {
+                                                format!(
+                                                    "{percent:.0}% · {:.1} MB/s{eta}",
+                                                    progress.speed()
+                                                )
+                                            }
                                         };
                                         let fraction =
                                             if total == 0.0 { 0.0 } else { done / total };
                                         ui.add(
                                             ProgressBar::new(fraction)
-                                                .desired_width(180.0)
+                                                .desired_width(260.0)
                                                 .text(text),
                                         );
                                     } else if installed.is_none() {

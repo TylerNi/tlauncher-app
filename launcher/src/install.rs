@@ -62,6 +62,18 @@ impl Progress {
         done as f32 / start.elapsed().as_secs_f32().max(0.001) / 1_000_000.0
     }
 
+    pub fn eta(&self) -> Option<u64> {
+        let speed = self.speed() * 1_000_000.0;
+        if speed < 1.0 {
+            return None;
+        }
+        let left = self
+            .total
+            .load(Ordering::Relaxed)
+            .saturating_sub(self.done.load(Ordering::Relaxed));
+        Some((left as f32 / speed).ceil() as u64)
+    }
+
     fn restart(&self) {
         *self.mark.lock().unwrap() = (Instant::now(), self.done.load(Ordering::Relaxed));
     }
