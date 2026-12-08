@@ -129,7 +129,7 @@ fn forget(s: &mut Shared) {
 
 fn load(shared: &Mutex<Shared>, ctx: &egui::Context) {
     let result = api::games();
-    let installed: Vec<String> = {
+    let ids: Vec<String> = {
         let mut s = shared.lock().unwrap();
         match result {
             Ok(games) => {
@@ -171,7 +171,7 @@ fn load(shared: &Mutex<Shared>, ctx: &egui::Context) {
             .collect();
         s.resumable = resumable;
         s.screen = Screen::Ready;
-        s.state.installed.keys().cloned().collect()
+        s.games.iter().map(|g| g.id.clone()).collect()
     };
     ctx.request_repaint();
 
@@ -221,7 +221,7 @@ fn load(shared: &Mutex<Shared>, ctx: &egui::Context) {
             });
         }
 
-        for id in installed {
+        for id in ids {
             if let Ok(Some(version)) = api::latest(&id) {
                 shared.lock().unwrap().latest.insert(id, version);
                 ctx.request_repaint();
@@ -461,7 +461,6 @@ impl App {
                 self.confirm = None;
                 let installed = {
                     let mut s = self.shared.lock().unwrap();
-                    s.latest.remove(&id);
                     s.resumable.remove(&id);
                     let installed = s.state.installed.remove(&id);
                     s.state.save();
@@ -630,6 +629,10 @@ impl egui_software_backend::App for App {
                                         status(ui, GREEN, t("À jour", "Up to date"));
                                     } else if installed.is_some() {
                                         ui.label(t("Installé", "Installed"));
+                                    } else if let Some(size) =
+                                        s.latest.get(&game.id).and_then(|v| v.size.as_ref())
+                                    {
+                                        ui.label(lang::size(size.install_size));
                                     }
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -80,6 +80,13 @@ struct StorePage {
 pub struct Version {
     pub version_id: String,
     pub platform: String,
+    pub size: Option<Size>,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Size {
+    pub install_size: u64,
 }
 
 #[derive(Deserialize)]

@@ -14,6 +14,14 @@ pub fn t(fr: &'static str, en: &'static str) -> &'static str {
     if french() { fr } else { en }
 }
 
+pub fn size(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} {}", bytes as f64 / 1e9, t("Go", "GB"))
+    } else {
+        format!("{:.0} {}", bytes as f64 / 1e6, t("Mo", "MB"))
+    }
+}
+
 #[cfg(windows)]
 pub fn system_french() -> bool {
     use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;

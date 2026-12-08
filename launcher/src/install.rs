@@ -15,7 +15,7 @@ use sha2::digest::common::hazmat::{SerializableState, SerializedState};
 use sha2::{Digest, Sha256};
 
 use crate::api::{self, Launch, Version};
-use crate::lang::t;
+use crate::lang::{self, t};
 use crate::os;
 
 type Aes128Ctr64LE = ctr::Ctr64LE<aes::Aes128>;
@@ -226,6 +226,44 @@ pub fn install(
         }
     }
 
+    let mut sizes: HashMap<&str, u64> = HashMap::new();
+    for (version_id, droplet) in &manifest.manifests {
+        for chunk in droplet.chunks.values() {
+            for entry in &chunk.files {
+                if manifest.file_list.get(&entry.filename) == Some(version_id) {
+                    let size = sizes.entry(&entry.filename).or_default();
+                    *size = (*size).max(entry.start + entry.length);
+                }
+            }
+        }
+    }
+    let needed: u64 = sizes
+        .iter()
+        .map(|(file, size)| {
+            size.saturating_sub(fs::metadata(dir.join(file)).map_or(0, |m| m.len()))
+        })
+        .sum();
+    if let Some(free) = dir
+        .ancestors()
+        .find(|p| p.is_dir())
+        .and_then(os::free_space)
+        && needed > free
+    {
+        return Err(if lang::french() {
+            format!(
+                "Espace disque insuffisant : {} nécessaires, {} libres",
+                lang::size(needed),
+                lang::size(free)
+            )
+        } else {
+            format!(
+                "Not enough disk space: {} needed, {} free",
+                lang::size(needed),
+                lang::size(free)
+            )
+        });
+    }
+
     fs::create_dir_all(dir).map_err(io)?;
     let marker = dir.join(".tlauncher");
     let mut done = HashSet::new();
@@ -256,18 +294,11 @@ pub fn install(
         _ => fs::write(&marker, format!("{}\n", version.version_id)).map_err(io)?,
     }
 
-    let mut sizes: HashMap<&str, u64> = HashMap::new();
     let mut jobs = Vec::new();
     let mut total = 0;
     let mut finished = 0;
     for (version_id, droplet) in &manifest.manifests {
         for (id, chunk) in &droplet.chunks {
-            for entry in &chunk.files {
-                if manifest.file_list.get(&entry.filename) == Some(version_id) {
-                    let size = sizes.entry(&entry.filename).or_default();
-                    *size = (*size).max(entry.start + entry.length);
-                }
-            }
             let length = chunk.files.iter().map(|e| e.length).sum::<u64>();
             total += length;
             if done.contains(id) {
