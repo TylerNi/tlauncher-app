@@ -459,15 +459,25 @@ impl App {
             }
             Action::Uninstall(id) => {
                 self.confirm = None;
-                let installed = {
+                let (installed, partial) = {
                     let mut s = self.shared.lock().unwrap();
+                    let partial = s
+                        .games
+                        .iter()
+                        .find(|g| g.id == id && !g.library_path.is_empty())
+                        .map(|g| s.state.target(g).0)
+                        .filter(|d| s.resumable.contains(&id) && d.join(".tlauncher").is_file());
                     s.resumable.remove(&id);
                     let installed = s.state.installed.remove(&id);
                     s.state.save();
-                    installed
+                    (installed, partial)
                 };
                 if let Some(installed) = installed {
                     self.spawn(move |_| install::uninstall(&id, &installed));
+                } else if let Some(dir) = partial {
+                    self.spawn(move |_| {
+                        let _ = fs::remove_dir_all(dir);
+                    });
                 }
             }
             Action::Restart(exe) => update::restart(&exe),
@@ -701,15 +711,6 @@ impl egui_software_backend::App for App {
                                                 .desired_width(260.0)
                                                 .text(text),
                                         );
-                                    } else if installed.is_none() {
-                                        let label = if s.resumable.contains(&game.id) {
-                                            t("Reprendre", "Resume")
-                                        } else {
-                                            t("Installer", "Install")
-                                        };
-                                        if ui.add(button(label, BLUE)).clicked() {
-                                            action = Some(Action::Install(game.clone()));
-                                        }
                                     } else if self.confirm.as_ref() == Some(&game.id) {
                                         if ui.button(t("Annuler", "Cancel")).clicked() {
                                             self.confirm = None;
@@ -717,6 +718,19 @@ impl egui_software_backend::App for App {
                                         if ui.add(button(t("Confirmer", "Confirm"), RED)).clicked()
                                         {
                                             action = Some(Action::Uninstall(game.id.clone()));
+                                        }
+                                    } else if installed.is_none() {
+                                        let resume = s.resumable.contains(&game.id);
+                                        if resume && ui.button(t("Supprimer", "Delete")).clicked() {
+                                            self.confirm = Some(game.id.clone());
+                                        }
+                                        let label = if resume {
+                                            t("Reprendre", "Resume")
+                                        } else {
+                                            t("Installer", "Install")
+                                        };
+                                        if ui.add(button(label, BLUE)).clicked() {
+                                            action = Some(Action::Install(game.clone()));
                                         }
                                     } else {
                                         if ui.button(t("Désinstaller", "Uninstall")).clicked() {
